@@ -55,18 +55,6 @@ pub struct MeshInfo<T> {
 }
 
 impl<T> MeshInfo<T> {
-    pub fn new() -> Self {
-        Self {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-        }
-    }
-
-    #[deprecated = "Don't use"]
-    pub fn transform_vertices(&mut self, f: fn(v: &mut T)) {
-        self.vertices.iter_mut().for_each(f);
-    }
-
     pub fn merge(&mut self, mut rhs: Self) {
         rhs.indices
             .iter_mut()

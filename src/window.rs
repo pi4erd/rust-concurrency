@@ -79,12 +79,15 @@ impl<T: Game> ApplicationHandler for GameWindow<T> {
     ) {
         self.game
             .as_mut()
-            .unwrap()
+            .expect("Failed to access game")
             .device_event(event_loop, device_id, event);
     }
 
     fn about_to_wait(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        self.game.as_mut().unwrap().about_to_wait(event_loop);
+        self.game
+            .as_mut()
+            .expect("Failed to access game")
+            .about_to_wait(event_loop);
     }
 
     fn window_event(
@@ -95,7 +98,7 @@ impl<T: Game> ApplicationHandler for GameWindow<T> {
     ) {
         self.game
             .as_mut()
-            .unwrap()
+            .expect("Failed to access game")
             .window_event(event_loop, window_id, event);
     }
 

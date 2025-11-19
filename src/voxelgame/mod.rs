@@ -94,6 +94,8 @@ impl<'w> VoxelGame<'w> {
             .await
             .expect("Failed to request device");
 
+        let preferred_present_mode = wgpu::PresentMode::FifoRelaxed;
+
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -107,8 +109,8 @@ impl<'w> VoxelGame<'w> {
             present_mode: surface_caps
                 .present_modes
                 .into_iter()
-                .find(|p| *p == wgpu::PresentMode::Mailbox)
-                .unwrap_or(wgpu::PresentMode::Fifo),
+                .find(|p| *p == preferred_present_mode)
+                .unwrap_or(wgpu::PresentMode::default()),
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Opaque,
             view_formats: vec![],
