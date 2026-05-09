@@ -1,16 +1,12 @@
 use crate::voxelgame::{
     generator::{chunk::Chunk, WorldAccessor},
-    mesh::{MeshInfo, Vertex3d},
+    mesh::{ChunkVertex, ChunkVertexFlags, MeshInfo, Vertex3d},
 };
 
 use super::{
     chunk::{BlockOffsetCoord, WorldCoord, CHUNK_SIZE},
     voxel::{Blocks, Voxel},
 };
-
-pub const TEXTURE_COUNT: (usize, usize) = (32, 32);
-pub const TEXTURE_UV_STEP: (f32, f32) =
-    (1.0 / TEXTURE_COUNT.0 as f32, 1.0 / TEXTURE_COUNT.1 as f32);
 
 #[derive(Clone, Copy, Debug)]
 enum FaceOrientation {
@@ -35,232 +31,159 @@ impl FaceOrientation {
     }
 }
 
-const fn texture_offset(texture_id: usize) -> (f32, f32) {
-    (
-        (texture_id % TEXTURE_COUNT.0) as f32 * TEXTURE_UV_STEP.0,
-        (texture_id / TEXTURE_COUNT.0) as f32 * TEXTURE_UV_STEP.1,
-    )
-}
-
 fn face(
     texture_id: usize,
     offset: (usize, usize, usize),
     orientation: FaceOrientation,
-) -> ([Vertex3d; 4], [u32; 6]) {
-    let texture_offset = texture_offset(texture_id);
+) -> ([ChunkVertex; 4], [u32; 6]) {
+    let texture_id = texture_id as u32;
     match orientation {
         FaceOrientation::Back => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32 + 1.0],
-                    normal: [0.0, 0.0, 1.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BACK | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, 0.0, 1.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BACK | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, 0.0, 1.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BACK | ChunkVertexFlags::VX_TOPRIGHT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, 0.0, 1.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BACK | ChunkVertexFlags::VX_TOPLEFT,
                 },
             ],
             [0, 1, 2, 0, 2, 3],
         ),
         FaceOrientation::Front => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32],
-                    normal: [0.0, 0.0, -1.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::FRONT | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32 + 1.0, offset.1 as f32, offset.2 as f32],
-                    normal: [0.0, 0.0, -1.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::FRONT | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32,
-                    ],
-                    normal: [0.0, 0.0, -1.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::FRONT | ChunkVertexFlags::VX_TOPLEFT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32 + 1.0, offset.2 as f32],
-                    normal: [0.0, 0.0, -1.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::FRONT | ChunkVertexFlags::VX_TOPRIGHT,
                 },
             ],
             [0, 2, 1, 0, 3, 2],
         ),
         FaceOrientation::Left => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32 + 1.0],
-                    normal: [-1.0, 0.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::LEFT | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32],
-                    normal: [-1.0, 0.0, 0.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::LEFT | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32 + 1.0, offset.2 as f32],
-                    normal: [-1.0, 0.0, 0.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::LEFT | ChunkVertexFlags::VX_TOPLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [-1.0, 0.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::LEFT | ChunkVertexFlags::VX_TOPRIGHT,
                 },
             ],
             [0, 2, 1, 0, 3, 2],
         ),
         FaceOrientation::Right => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32 + 1.0, offset.1 as f32, offset.2 as f32],
-                    normal: [1.0, 0.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::RIGHT | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [1.0, 0.0, 0.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::RIGHT | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [1.0, 0.0, 0.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::RIGHT | ChunkVertexFlags::VX_TOPLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32,
-                    ],
-                    normal: [1.0, 0.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::RIGHT | ChunkVertexFlags::VX_TOPRIGHT,
                 },
             ],
             [0, 2, 1, 0, 3, 2],
         ),
         FaceOrientation::Bottom => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32],
-                    normal: [0.0, -1.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::BOTTOM | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32 + 1.0, offset.1 as f32, offset.2 as f32],
-                    normal: [0.0, -1.0, 0.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8],
+                    flags: ChunkVertexFlags::BOTTOM | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, -1.0, 0.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BOTTOM | ChunkVertexFlags::VX_TOPLEFT,
                 },
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32, offset.2 as f32 + 1.0],
-                    normal: [0.0, -1.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::BOTTOM | ChunkVertexFlags::VX_TOPRIGHT,
                 },
             ],
             [0, 1, 2, 0, 2, 3],
         ),
         FaceOrientation::Top => (
             [
-                Vertex3d {
-                    position: [offset.0 as f32, offset.1 as f32 + 1.0, offset.2 as f32],
-                    normal: [0.0, 1.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1 + TEXTURE_UV_STEP.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::TOP | ChunkVertexFlags::VX_BOTTOMRIGHT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32,
-                    ],
-                    normal: [0.0, 1.0, 0.0],
-                    uv: [
-                        texture_offset.0 + TEXTURE_UV_STEP.0,
-                        texture_offset.1 + TEXTURE_UV_STEP.1,
-                    ],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8],
+                    flags: ChunkVertexFlags::TOP | ChunkVertexFlags::VX_BOTTOMLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32 + 1.0,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, 1.0, 0.0],
-                    uv: [texture_offset.0 + TEXTURE_UV_STEP.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8 + 1, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::TOP | ChunkVertexFlags::VX_TOPLEFT,
                 },
-                Vertex3d {
-                    position: [
-                        offset.0 as f32,
-                        offset.1 as f32 + 1.0,
-                        offset.2 as f32 + 1.0,
-                    ],
-                    normal: [0.0, 1.0, 0.0],
-                    uv: [texture_offset.0, texture_offset.1],
+                ChunkVertex {
+                    texture_id,
+                    block_position: [offset.0 as u8, offset.1 as u8 + 1, offset.2 as u8 + 1],
+                    flags: ChunkVertexFlags::TOP | ChunkVertexFlags::VX_TOPRIGHT,
                 },
             ],
             [0, 2, 1, 0, 3, 2],
@@ -310,12 +233,12 @@ pub fn generate_mesh_lod(
     chunk: Box<Chunk>,
     world_accessor: WorldAccessor,
     lod_level: LodLevel,
-) -> Option<MeshInfo<Vertex3d>> {
+) -> Option<MeshInfo<ChunkVertex>> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
 
     let step = lod_level.to_step_size();
-    let scale = step as f32;
+    let scale = step;
 
     assert_eq!(
         CHUNK_SIZE % step,
@@ -370,9 +293,9 @@ pub fn generate_mesh_lod(
                         idx.into_iter()
                             .for_each(|i| indices.push(i + vertices.len() as u32));
                         vx.iter_mut().for_each(|v| {
-                            v.position[0] *= scale;
-                            v.position[1] *= scale;
-                            v.position[2] *= scale;
+                            v.block_position[0] *= scale as u8;
+                            v.block_position[1] *= scale as u8;
+                            v.block_position[2] *= scale as u8;
                         });
                         vx.into_iter().for_each(|v| vertices.push(v));
                     }

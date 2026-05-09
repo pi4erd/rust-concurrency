@@ -22,7 +22,7 @@ use voxel::{Blocks, Voxel};
 use crate::voxelgame::{
     chunk_draw::ModelPool,
     generator::{chunk::BlockOffsetCoord, meshgen::generate_mesh_lod},
-    mesh::{MeshInfo, Vertex3d},
+    mesh::{ChunkVertex, MeshInfo, Vertex3d},
 };
 
 use super::{
@@ -212,15 +212,15 @@ pub struct World<T> {
 
     chunk_receiver: Receiver<Box<Chunk>>,
     chunk_sender: Sender<Box<Chunk>>,
-    mesh_receiver: Receiver<(ChunkCoord, Option<MeshInfo<Vertex3d>>)>,
-    mesh_sender: Sender<(ChunkCoord, Option<MeshInfo<Vertex3d>>)>,
+    mesh_receiver: Receiver<(ChunkCoord, Option<MeshInfo<ChunkVertex>>)>,
+    mesh_sender: Sender<(ChunkCoord, Option<MeshInfo<ChunkVertex>>)>,
 }
 
 #[allow(dead_code)]
 impl<T> World<T> {
     pub fn new(device: &wgpu::Device, models_layout: &wgpu::BindGroupLayout, generator: T) -> Self {
         let (ctx, crx) = mpsc::channel::<Box<Chunk>>();
-        let (mtx, mrx) = mpsc::channel::<(ChunkCoord, Option<MeshInfo<Vertex3d>>)>();
+        let (mtx, mrx) = mpsc::channel::<(ChunkCoord, Option<MeshInfo<ChunkVertex>>)>();
 
         let chunks = Arc::new(Mutex::new(HashMap::new()));
         let world_accessor = WorldAccessor {

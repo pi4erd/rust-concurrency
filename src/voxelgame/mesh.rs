@@ -1,4 +1,4 @@
-use std::ops::{AddAssign, Range};
+use std::ops::{AddAssign, BitOr, Range};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -22,6 +22,61 @@ pub trait Instance: Pod + Zeroable {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: Self::attribs(),
         }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct ChunkVertexFlags(pub u8);
+
+impl ChunkVertexFlags {
+    pub const LEFT: ChunkVertexFlags = ChunkVertexFlags(0);
+    pub const RIGHT: ChunkVertexFlags = ChunkVertexFlags(1);
+    pub const TOP: ChunkVertexFlags = ChunkVertexFlags(2);
+    pub const BOTTOM: ChunkVertexFlags = ChunkVertexFlags(3);
+    pub const FRONT: ChunkVertexFlags = ChunkVertexFlags(4);
+    pub const BACK: ChunkVertexFlags = ChunkVertexFlags(5);
+
+    pub const VX_BOTTOMLEFT: ChunkVertexFlags = ChunkVertexFlags(0b00 << 3);
+    pub const VX_BOTTOMRIGHT: ChunkVertexFlags = ChunkVertexFlags(0b01 << 3);
+    pub const VX_TOPRIGHT: ChunkVertexFlags = ChunkVertexFlags(0b10 << 3);
+    pub const VX_TOPLEFT: ChunkVertexFlags = ChunkVertexFlags(0b11 << 3);
+
+    pub fn value(&self) -> u8 {
+        self.0
+    }
+}
+
+impl BitOr for ChunkVertexFlags {
+    type Output = ChunkVertexFlags;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        ChunkVertexFlags(self.0 | rhs.0)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct ChunkVertex {
+    pub texture_id: u32,
+    pub block_position: [u8; 3],
+    // Packed vertex flags.
+    // 00000000
+    //      ^^^ Face: Left, Right, Top, Bottom, Front, Back, INVALID, INVALID
+    // ___^^    Vertex corner: Bottom Left, Bottom Right, Top Right, Top Left
+    pub flags: ChunkVertexFlags,
+}
+
+impl ChunkVertex {
+    const ATTRIBS: &'static [wgpu::VertexAttribute] = &wgpu::vertex_attr_array![
+        0 => Uint32,
+        1 => Uint8x4,
+    ];
+}
+
+impl Vertex for ChunkVertex {
+    fn attribs() -> &'static [wgpu::VertexAttribute] {
+        Self::ATTRIBS
     }
 }
 
@@ -117,7 +172,7 @@ impl Mesh {
 
         render_pass.draw_indexed(0..self.element_count as u32, 0, instances);
     }
-    
+
     fn draw(&self, render_pass: &mut wgpu::RenderPass) {
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);

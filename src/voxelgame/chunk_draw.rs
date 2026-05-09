@@ -5,7 +5,7 @@ use std::{collections::HashMap, marker::PhantomData};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::voxelgame::{generator::chunk::ChunkCoord, mesh::{MeshInfo, Vertex3d}};
+use crate::voxelgame::{generator::chunk::ChunkCoord, mesh::{ChunkVertex, MeshInfo, Vertex3d}};
 
 struct DynamicBuffer<T: Pod> {
     buffer: wgpu::Buffer,
@@ -82,7 +82,7 @@ pub struct Model {
 }
 
 pub struct ModelPool {
-    vertex_pool: DynamicBuffer<Vertex3d>,
+    vertex_pool: DynamicBuffer<ChunkVertex>,
     index_pool: DynamicBuffer<u32>,
     models_buffer: DynamicBuffer<Model>,
     indirect_buffer: DynamicBuffer<wgpu_types::DrawIndexedIndirectArgs>,
@@ -92,7 +92,7 @@ pub struct ModelPool {
 }
 
 impl ModelPool {
-    const MAX_VERTICES_IN_POOL: usize = 5_000_000;
+    const MAX_VERTICES_IN_POOL: usize = 25_000_000;
     const MAX_INDICES_IN_POOL: usize = 50_000_000;
     const MAX_MODELS: usize = 20_000;
     
@@ -164,7 +164,7 @@ impl ModelPool {
         self.model_count
     }
 
-    pub fn add_chunk_mesh_data(&mut self, queue: &wgpu::Queue, chunk_coord: ChunkCoord, mesh: MeshInfo<Vertex3d>) -> usize {
+    pub fn add_chunk_mesh_data(&mut self, queue: &wgpu::Queue, chunk_coord: ChunkCoord, mesh: MeshInfo<ChunkVertex>) -> usize {
         let first_index = self.index_pool.count() as u32;
         let index_count = mesh.indices.len() as u32;
         let base_vertex = self.vertex_pool.count() as i32;

@@ -27,7 +27,7 @@ use winit::{
 };
 
 use crate::{
-    voxelgame::{camera::CameraUniform, font::TextQueue},
+    voxelgame::{camera::CameraUniform, font::TextQueue, mesh::ChunkVertex},
     window::Game,
 };
 
@@ -339,7 +339,7 @@ impl<'w> VoxelGame<'w> {
                 module: &chunk_module,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Vertex3d::desc()],
+                buffers: &[ChunkVertex::desc()],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &chunk_module,
