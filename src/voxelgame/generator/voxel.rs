@@ -6,6 +6,21 @@ pub struct Voxel {
 }
 
 #[allow(dead_code)]
+impl Voxel {
+    pub fn is_air(&self) -> bool {
+        self.id == 0
+    }
+
+    pub fn is_solid(&self) -> bool {
+        Blocks::BLOCKS[self.id as usize].solid
+    }
+
+    pub fn is_transparent(&self) -> bool {
+        Blocks::BLOCKS[self.id as usize].transparent
+    }
+}
+
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct RegisteredBlock {
     pub name: &'static str,
