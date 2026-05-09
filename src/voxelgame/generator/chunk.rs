@@ -3,9 +3,11 @@ use std::{
     ops::{Add, Neg, Sub},
 };
 
+use bytemuck::{Pod, Zeroable};
+
 use super::voxel::{Blocks, Voxel};
 
-pub const CHUNK_SIZE: usize = 32;
+pub const CHUNK_SIZE: usize = 16;
 const CHUNK_SIZE_ITEMS: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 
 /// Absolute block coordinate in world space
@@ -289,7 +291,8 @@ impl From<WorldCoord> for ChunkLocalCoord {
 }
 
 /// Chunk coordinate, relative to other chunks
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Pod, Zeroable)]
 pub struct ChunkCoord {
     pub x: i32,
     pub y: i32,

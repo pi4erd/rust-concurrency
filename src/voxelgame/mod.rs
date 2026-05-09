@@ -1,6 +1,6 @@
 mod camera;
+mod chunk_draw;
 mod debug;
-mod draw;
 mod font;
 mod generator;
 mod mesh;
@@ -9,6 +9,7 @@ mod texture;
 
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
+use bytemuck::{Pod, Zeroable};
 use camera::{Camera, CameraController};
 use cgmath::{EuclideanSpace, InnerSpace};
 use debug::{DebugDrawer, DebugModelInstance, DebugVertex};
@@ -25,7 +26,16 @@ use winit::{
     window::{CursorGrabMode, Window},
 };
 
-use crate::{voxelgame::font::TextQueue, window::Game};
+use crate::{
+    voxelgame::{camera::CameraUniform, font::TextQueue},
+    window::Game,
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct CameraImmediate {
+    uniform: CameraUniform,
+}
 
 #[allow(dead_code)]
 pub struct VoxelGame<'w> {
@@ -63,10 +73,12 @@ impl<'w> VoxelGame<'w> {
     pub async fn new(window: Arc<Window>) -> Self {
         let size = window.inner_size();
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::DX12 | wgpu::Backends::METAL,
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
             flags: wgpu::InstanceFlags::default(),
-            ..Default::default()
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
         });
 
         let surface = instance
@@ -86,8 +98,13 @@ impl<'w> VoxelGame<'w> {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("graphics_device"),
                 memory_hints: wgpu::MemoryHints::Performance,
-                required_features: wgpu::Features::POLYGON_MODE_LINE,
-                required_limits: wgpu::Limits::default(),
+                required_features: wgpu::Features::POLYGON_MODE_LINE
+                    | wgpu::Features::IMMEDIATES
+                    | wgpu::Features::SHADER_DRAW_INDEX,
+                required_limits: wgpu::Limits {
+                    max_immediate_size: 256,
+                    ..Default::default()
+                },
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })
@@ -142,7 +159,11 @@ impl<'w> VoxelGame<'w> {
         let debug = DebugDrawer::new(&device);
 
         let mut rng = rand::rng();
-        let mut world = World::new(NoiseGenerator::new(rng.random_range(i32::MIN..i32::MAX)));
+        let mut world = World::new(
+            &device,
+            &bind_layouts["models"],
+            NoiseGenerator::new(rng.random_range(i32::MIN..i32::MAX)),
+        );
 
         world.dispatch_threads(4, 2);
 
@@ -230,21 +251,7 @@ impl<'w> VoxelGame<'w> {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
@@ -274,15 +281,6 @@ impl<'w> VoxelGame<'w> {
             ],
         });
 
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &camera_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffers["camera"].as_entire_binding(),
-            }],
-        });
-
         let terrain_texture_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &texture_layout,
@@ -300,10 +298,8 @@ impl<'w> VoxelGame<'w> {
 
         let mut bind_layouts = HashMap::new();
         let mut bind_groups = HashMap::new();
-
-        bind_layouts.insert(String::from("camera"), camera_layout);
-        bind_groups.insert(String::from("camera"), camera_bind_group);
-        bind_layouts.insert(String::from("model"), model_layout);
+        
+        bind_layouts.insert(String::from("models"), model_layout);
         bind_layouts.insert(String::from("texture"), texture_layout);
         bind_groups.insert(String::from("terrain_texture"), terrain_texture_group);
 
@@ -317,31 +313,36 @@ impl<'w> VoxelGame<'w> {
     ) -> HashMap<String, wgpu::RenderPipeline> {
         let mut map = HashMap::new();
 
-        let opaque_module = device.create_shader_module(wgpu::include_wgsl!("shaders/opaque.wgsl"));
+        let chunk_module = device.create_shader_module(wgpu::include_wgsl!("shaders/chunk.wgsl"));
         let debug_module = device.create_shader_module(wgpu::include_wgsl!("shaders/debug.wgsl"));
         let sky_module = device.create_shader_module(wgpu::include_wgsl!("shaders/sky.wgsl"));
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[
-                &bind_layouts["model"],
-                &bind_layouts["texture"],
-                &bind_layouts["camera"],
+                Some(&bind_layouts["models"]),
+                Some(&bind_layouts["texture"]),
             ],
-            push_constant_ranges: &[],
+            immediate_size: size_of::<CameraUniform>() as u32,
+        });
+        
+        let camera_only_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[],
+            immediate_size: size_of::<CameraUniform>() as u32,
         });
 
-        let opaque_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let chunk_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &opaque_module,
+                module: &chunk_module,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Vertex3d::desc()],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &opaque_module,
+                module: &chunk_module,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -366,19 +367,13 @@ impl<'w> VoxelGame<'w> {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: Texture2d::DEPTH_FORMAT,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
-        });
-
-        let camera_only_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&bind_layouts["camera"]],
-            push_constant_ranges: &[],
         });
 
         let debug_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -419,12 +414,12 @@ impl<'w> VoxelGame<'w> {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: Texture2d::DEPTH_FORMAT,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
@@ -462,11 +457,11 @@ impl<'w> VoxelGame<'w> {
                 alpha_to_coverage_enabled: false,
             },
             depth_stencil: None,
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
 
-        map.insert(String::from("opaque"), opaque_pipeline);
+        map.insert(String::from("opaque"), chunk_pipeline);
         map.insert(String::from("debug"), debug_pipeline);
         map.insert(String::from("sky"), sky_pipeline);
 
@@ -493,14 +488,13 @@ impl<'w> VoxelGame<'w> {
         );
 
         if self.generate {
-            self.world.unload_distance(self.camera.eye.to_vec(), 20);
             self.world.enqueue_chunks_around(&self.camera, 14, 10);
         }
 
         self.world.receive_chunk();
 
         self.world
-            .dequeue_meshgen(64, &self.device, &self.queue, &self.bind_layouts["model"]);
+            .dequeue_meshgen(64, &self.device, &self.queue, &self.bind_layouts["models"]);
 
         self.update_uniform_buffers();
 
@@ -555,8 +549,27 @@ impl<'w> VoxelGame<'w> {
         self.debug.update_buffer(&mut self.text_queue, &self.queue);
     }
 
-    fn render(&mut self) -> Result<(), wgpu::SurfaceError> {
-        let image = self.surface.get_current_texture()?;
+    fn render(&mut self) {
+        let image = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(tex)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(tex) => tex,
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                self.resize(PhysicalSize::new(
+                    self.surface_config.width,
+                    self.surface_config.height,
+                ));
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                log::warn!("Surface Timeout");
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                log::warn!("Surface Validation error.");
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => return,
+        };
 
         let view = image
             .texture
@@ -582,11 +595,12 @@ impl<'w> VoxelGame<'w> {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             sky_pass.set_pipeline(&self.pipelines["sky"]);
 
-            sky_pass.set_bind_group(0, &self.bind_groups["camera"], &[]);
+            sky_pass.set_immediates(0, bytemuck::bytes_of(&self.camera.uniform()));
 
             sky_pass.draw(0..4, 0..1);
         }
@@ -615,16 +629,16 @@ impl<'w> VoxelGame<'w> {
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             opaque_pass.set_pipeline(&self.pipelines["opaque"]);
 
             opaque_pass.set_bind_group(1, &self.bind_groups["terrain_texture"], &[]);
-            opaque_pass.set_bind_group(2, &self.bind_groups["camera"], &[]);
+            
+            opaque_pass.set_immediates(0, bytemuck::bytes_of(&self.camera.uniform()));
 
-            chunks_drawn = self
-                .world
-                .draw_distance(&mut opaque_pass, self.camera.eye.to_vec(), 8);
+            chunks_drawn = self.world.draw_all(&mut opaque_pass);
         }
 
         self.debug
@@ -651,6 +665,7 @@ impl<'w> VoxelGame<'w> {
                     }),
                     stencil_ops: None,
                 }),
+                multiview_mask: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
@@ -658,6 +673,8 @@ impl<'w> VoxelGame<'w> {
             debug_pass.set_pipeline(&self.pipelines["debug"]);
 
             debug_pass.set_bind_group(0, &self.bind_groups["camera"], &[]);
+            
+            debug_pass.set_immediates(0, bytemuck::bytes_of(&self.camera.uniform()));
 
             self.debug.draw_3d(&mut debug_pass);
         }
@@ -678,6 +695,7 @@ impl<'w> VoxelGame<'w> {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             self.text_queue
@@ -687,9 +705,8 @@ impl<'w> VoxelGame<'w> {
         self.queue.submit([encoder.finish()]);
 
         self.window.pre_present_notify();
-        image.present();
 
-        Ok(())
+        image.present();
     }
 
     fn resize(&mut self, new_size: PhysicalSize<u32>) {
@@ -725,24 +742,8 @@ impl<'w> Game for VoxelGame<'w> {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => {
+                self.render();
                 self.window.request_redraw();
-
-                match self.render() {
-                    Ok(()) => {}
-                    Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => self.resize(
-                        PhysicalSize::new(self.surface_config.width, self.surface_config.height),
-                    ),
-                    Err(wgpu::SurfaceError::Timeout) => {
-                        log::warn!("Surface timeout!");
-                    }
-                    Err(wgpu::SurfaceError::OutOfMemory) => {
-                        log::error!("Surface out of memory!");
-                        event_loop.exit();
-                    }
-                    Err(wgpu::SurfaceError::Other) => {
-                        log::warn!("Other surface error.");
-                    }
-                }
             }
             WindowEvent::Resized(new_size) => {
                 self.resize(new_size);

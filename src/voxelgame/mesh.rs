@@ -3,8 +3,6 @@ use std::ops::{AddAssign, Range};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use super::draw::Drawable;
-
 pub trait Vertex: Pod + Zeroable {
     fn attribs() -> &'static [wgpu::VertexAttribute];
     fn desc() -> wgpu::VertexBufferLayout<'static> {
@@ -71,9 +69,9 @@ impl<T> AddAssign for MeshInfo<T> {
 }
 
 pub struct Mesh {
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    element_count: usize,
+    pub vertex_buffer: wgpu::Buffer,
+    pub index_buffer: wgpu::Buffer,
+    pub element_count: usize,
 }
 
 impl Mesh {
@@ -119,11 +117,8 @@ impl Mesh {
 
         render_pass.draw_indexed(0..self.element_count as u32, 0, instances);
     }
-}
-
-impl Drawable for Mesh {
+    
     fn draw(&self, render_pass: &mut wgpu::RenderPass) {
-        // TODO: Move to bundle?
         render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
         render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 

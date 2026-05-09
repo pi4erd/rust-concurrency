@@ -20,6 +20,7 @@ use rand::Rng;
 use voxel::{Blocks, Voxel};
 
 use crate::voxelgame::{
+    chunk_draw::ModelPool,
     generator::{chunk::BlockOffsetCoord, meshgen::generate_mesh_lod},
     mesh::{MeshInfo, Vertex3d},
 };
@@ -27,8 +28,6 @@ use crate::voxelgame::{
 use super::{
     camera::Camera,
     debug::{DebugDrawer, ModelName},
-    draw::{Drawable, Model},
-    mesh::Mesh,
 };
 
 pub trait Generator: Sync + Send {
@@ -47,16 +46,24 @@ impl NoiseSampler {
         }
     }
 
-
     /// Samples a noise value at 2d coordinates discarding Y of `chunk_coord`.
-    /// 
+    ///
     /// Returns value between `-1.0..1.0`.
     pub fn sample_2d(&self, chunk_coord: ChunkCoord, x: f32, z: f32, scale: f32) -> f32 {
-        self.sample_3d(ChunkCoord { y: 0, ..chunk_coord }, x, 0.0, z, scale)
+        self.sample_3d(
+            ChunkCoord {
+                y: 0,
+                ..chunk_coord
+            },
+            x,
+            0.0,
+            z,
+            scale,
+        )
     }
 
     /// Samples a noise value at 3d coordinates.
-    /// 
+    ///
     /// Returns value between `-1.0..1.0`.
     pub fn sample_3d(&self, chunk_coord: ChunkCoord, x: f32, y: f32, z: f32, scale: f32) -> f32 {
         const OCTAVES: usize = 4;
@@ -98,19 +105,14 @@ impl Generator for NoiseGenerator {
         for x in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
                 let height_sample = 40.0
-                    + self.sampler.sample_2d(
-                        chunk.coord,
-                        x as f32,
-                        z as f32,
-                        SCALE,
-                    ) * 90.0;
-                
-                let sandy = self.sampler.sample_2d(
-                    chunk.coord,
-                    x as f32,
-                    z as f32,
-                    SCALE * 6.0,
-                );
+                    + self
+                        .sampler
+                        .sample_2d(chunk.coord, x as f32, z as f32, SCALE)
+                        * 90.0;
+
+                let sandy = self
+                    .sampler
+                    .sample_2d(chunk.coord, x as f32, z as f32, SCALE * 6.0);
 
                 for y in 0..CHUNK_SIZE {
                     let wy = chunk.coord.y as i32 * CHUNK_SIZE as i32 + y as i32;
@@ -152,7 +154,7 @@ impl Generator for NoiseGenerator {
                                     );
                                 }
                             }
-                            
+
                             if sandy < -0.5 {
                                 chunk.set_voxel(coord, Blocks::SAND.default_state());
                             } else {
@@ -197,7 +199,7 @@ pub struct World<T> {
     generator: Arc<T>,
     chunks: Arc<Mutex<HashMap<ChunkCoord, Box<Chunk>>>>,
     world_accessor: WorldAccessor,
-    models: HashMap<ChunkCoord, Model<Mesh>>,
+    model_pool: ModelPool,
 
     chunk_gen_queue: Arc<Mutex<Queue<ChunkCoord>>>,
     meshgen_queue: Arc<Mutex<Queue<ChunkCoord>>>,
@@ -216,7 +218,7 @@ pub struct World<T> {
 
 #[allow(dead_code)]
 impl<T> World<T> {
-    pub fn new(generator: T) -> Self {
+    pub fn new(device: &wgpu::Device, models_layout: &wgpu::BindGroupLayout, generator: T) -> Self {
         let (ctx, crx) = mpsc::channel::<Box<Chunk>>();
         let (mtx, mrx) = mpsc::channel::<(ChunkCoord, Option<MeshInfo<Vertex3d>>)>();
 
@@ -230,7 +232,7 @@ impl<T> World<T> {
             chunks,
             world_accessor,
 
-            models: HashMap::new(),
+            model_pool: ModelPool::new(device, models_layout),
             chunk_gen_queue: Arc::new(Mutex::new(Queue::new())),
 
             meshgen_queue: Arc::new(Mutex::new(Queue::new())),
@@ -258,7 +260,7 @@ impl<T> World<T> {
         meshqueue.clear();
 
         self.chunks.lock().unwrap().clear();
-        self.models.clear();
+        self.model_pool.clear();
     }
 
     pub fn get_voxel(&self, position: WorldCoord) -> Option<Voxel> {
@@ -563,15 +565,13 @@ impl<T> World<T> {
             if let Some(mesh) = mesh {
                 log::debug!("Received mesh for chunk {}", coord);
 
-                let mut model = Model::new(bg_layout, device, Mesh::from_info(device, mesh));
-                model.position = coord.into();
-                model.update_buffer(queue);
-
-                _ = self.models.insert(coord, model);
+                self.model_pool.add_chunk_mesh_data(queue, coord, mesh);
             } else {
-                _ = self.models.remove(&coord);
+                // ??????????????
+                // _ = self.models.remove(&coord);
             }
 
+            // ???????????????????????
             if i >= limit {
                 break;
             }
@@ -579,22 +579,7 @@ impl<T> World<T> {
     }
 
     pub fn unload_distance(&mut self, eye: cgmath::Vector3<f32>, max_distance_chunks: usize) {
-        let mut coords_to_delete: Vec<ChunkCoord> = Vec::new();
-
-        for coord in self.models.keys() {
-            let position: cgmath::Vector3<f32> = (*coord).into();
-
-            if position.distance(eye) > max_distance_chunks as f32 * CHUNK_SIZE as f32 {
-                coords_to_delete.push(*coord);
-            }
-        }
-
-        coords_to_delete
-            .iter()
-            .for_each(|c| _ = self.models.remove(c));
-
-        let mut lock = self.meshed_chunks.lock().unwrap();
-        coords_to_delete.iter().for_each(|c| _ = lock.remove(c));
+        todo!()
     }
 
     // Returns a number of chunks drawn
@@ -604,39 +589,29 @@ impl<T> World<T> {
         eye: cgmath::Vector3<f32>,
         max_distance_chunks: usize,
     ) -> usize {
-        let mut count = 0;
-        for (coord, model) in self.models.iter() {
-            let position: cgmath::Vector3<f32> = (*coord).into();
+        todo!()
+    }
 
-            let h_position = cgmath::Vector3::new(position.x, 0.0, position.z);
-            let h_eye = cgmath::Vector3::new(eye.x, 0.0, eye.z);
-
-            if h_position.distance(h_eye) > (max_distance_chunks as f32 * CHUNK_SIZE as f32)
-                || (position.y - eye.y).abs() > (max_distance_chunks as f32 * CHUNK_SIZE as f32)
-            {
-                continue;
-            }
-            // log::debug!("Drawing chunk at {}", coord);
-            model.draw(render_pass);
-            count += 1;
-        }
-        count
+    pub fn draw_all(&self, render_pass: &mut wgpu::RenderPass) -> usize {
+        self.model_pool.draw_all(render_pass);
+        self.model_pool.count()
     }
 
     pub fn append_debug(&self, debug: &mut DebugDrawer) {
-        for (coord, _) in self.models.iter() {
-            let position = (*coord).into(); // rust being weird again
+        // since models don't exist anymore, gotta do this now :)
+        // for (coord, _) in self.models.iter() {
+        //     let position = (*coord).into(); // rust being weird again
 
-            let scale =
-                cgmath::Vector3::new(CHUNK_SIZE as f32, CHUNK_SIZE as f32, CHUNK_SIZE as f32);
+        //     let scale =
+        //         cgmath::Vector3::new(CHUNK_SIZE as f32, CHUNK_SIZE as f32, CHUNK_SIZE as f32);
 
-            debug.append_mesh(
-                ModelName::Cube,
-                position,
-                scale,
-                [1.0, 0.0, 1.0, 0.0].into(),
-            );
-        }
+        //     debug.append_mesh(
+        //         ModelName::Cube,
+        //         position,
+        //         scale,
+        //         [1.0, 0.0, 1.0, 0.0].into(),
+        //     );
+        // }
 
         let meshgen_queue_text = format!(
             "Meshgen Queue size: {}",
@@ -647,10 +622,24 @@ impl<T> World<T> {
             self.chunk_gen_queue.lock().unwrap().len(),
         );
         let chunks_count_text = format!("Chunk count: {}", self.chunks.lock().unwrap().len(),);
-        let mesh_count_text = format!("Loaded meshes count: {}", self.models.len(),);
+        let mesh_count_text = format!("Loaded meshes count: {}", self.model_pool.count());
         debug.set_text("chunks.count", chunks_count_text);
         debug.set_text("models.count", mesh_count_text);
         debug.set_text("world.meshgen_queue_size", meshgen_queue_text);
         debug.set_text("world.worldgen_queue_size", chunk_queue_text);
+        debug.set_text(
+            "models.vertex_pool_fill",
+            format!(
+                "Vertices filled: {:.02}%",
+                self.model_pool.vertex_fill_ratio() * 100.0,
+            ),
+        );
+        debug.set_text(
+            "models.index_pool_fill",
+            format!(
+                "Indices filled: {:.02}%",
+                self.model_pool.index_fill_ratio() * 100.0,
+            ),
+        );
     }
 }

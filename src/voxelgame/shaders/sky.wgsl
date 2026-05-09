@@ -14,8 +14,8 @@ struct Camera {
     projection: mat4x4<f32>,
 };
 
-@group(0) @binding(0)
-var<uniform> camera: Camera;
+
+var<immediate> camera: Camera;
 
 const positions: array<vec2<f32>, 4> = array(
     vec2(1.0, -1.0),
@@ -46,7 +46,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 fn sample_sky(rd: vec3<f32>) -> vec3<f32> {
     let sky_color = vec3(0.3, 0.6, 1.0);
-    let ground_color = vec3(0.1, 0.06, 0.03);
+    let ground_color = vec3(0.1, 0.18, 0.5);
 
     let t = (dot(rd, vec3(0.0, 1.0, 0.0)) * 32.0) / 2.0 + 0.5;
 
